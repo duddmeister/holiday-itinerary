@@ -63,8 +63,20 @@ class InputLogic(private val host: Host) {
     private var composeStart = -1
     private var composingContext: List<String> = emptyList()
 
+    /** Suggestions for the word being typed, worked out when first asked for after a change. */
     var result: SuggestionResult = SuggestionResult.EMPTY
-        private set
+        get() {
+            if (resultStale) {
+                resultStale = false
+                field = suggest()
+            }
+            return field
+        }
+        private set(value) {
+            resultStale = false
+            field = value
+        }
+    private var resultStale = false
     var predictions: List<Suggestion> = emptyList()
         private set
     /** True right after a sentence end, so predictions can be capitalised. */
@@ -76,6 +88,16 @@ class InputLogic(private val host: Host) {
     private var lastSpaceAt = 0L
 
     private class Correction(val typed: String, val committed: String, val separator: String, val cursor: Int)
+
+    /** A word a tap on the space bar just ended: as typed, what it became, the words before it, and where the bar was tapped. */
+    private class Spaced(val typed: TypedWord, val committed: String, val context: List<String>, val x: Float, val y: Float)
+
+    /**
+     * The word the last key, a space, ended. If the space bar was caught in the middle of a
+     * word ("belie e"), the next word's end puts the two back together. Anything else done
+     * in between forgets it.
+     */
+    private var spacedWord: Spaced? = null
 
     /** A word put back by undoing its correction: kept as it is, it is the user's; changed, the correction may come back. */
     private var undone: String? = null
@@ -119,6 +141,7 @@ class InputLogic(private val host: Host) {
     ) {
         this.editor = editor
         handler.removeCallbacks(resume)
+        spacedWord = null
         resetComposing()
         autoSpaceInserted = false
         lastCorrection = null
@@ -154,6 +177,7 @@ class InputLogic(private val host: Host) {
     }
 
     fun finish() {
+        spacedWord = null
         handler.removeCallbacks(resume)
         continuing = null
         if (composing.isNotEmpty) host.connection?.finishComposingText()
@@ -211,6 +235,7 @@ class InputLogic(private val host: Host) {
     /** Punctuation and symbols end the current word. */
     private fun onSeparator(sep: String) {
         val ic = host.connection ?: return
+        if (composing.isEmpty) spacedWord = null
         val swaps = sep.length == 1 && sep[0] in SWAP_PUNCTUATION
         lastCorrection = null
         ic.beginBatchEdit()
@@ -245,6 +270,7 @@ class InputLogic(private val host: Host) {
 
     /** Literal text that should not join the current word: emoji, ".com", clipboard pastes. */
     fun onText(text: String) {
+        spacedWord = null
         if (text.isEmpty()) return
         if (editor.isRaw) { host.sendRawText(text); return }
         val ic = host.connection ?: return
@@ -265,6 +291,7 @@ class InputLogic(private val host: Host) {
      * lower case (speech services capitalise each stretch of speech).
      */
     fun onVoice(text: String) {
+        spacedWord = null
         val said = text.trim()
         if (said.isEmpty()) return
         if (editor.isRaw) { host.sendRawText(said); return }
@@ -294,15 +321,22 @@ class InputLogic(private val host: Host) {
         return if (lexicon.findExact(lower) >= 0) lower + said.substring(first.length) else said
     }
 
-    fun onSpace() {
+    /** The space bar, tapped at ([x], [y]) when known. */
+    fun onSpace(x: Float = Float.NaN, y: Float = Float.NaN) {
         if (editor.isRaw) { host.sendRawText(" "); return }
         val ic = host.connection ?: return
         val now = SystemClock.uptimeMillis()
         lastCorrection = null
+        if (composing.isEmpty) spacedWord = null
         ic.beginBatchEdit()
         when {
             composing.isNotEmpty -> {
-                commitComposing(ic, " ", autocorrect = true)
+                val typed = composing.slice(0, composing.length)
+                val context = composingContext
+                val restored = composingRestored
+                val word = commitComposing(ic, " ", autocorrect = true)
+                // A word typed just now, tap by tap, may turn out to be the first half of one.
+                spacedWord = if (restored || x.isNaN() || ' ' in word) null else Spaced(typed, word, context, x, y)
                 autoSpaceInserted = false
                 lastSpaceAt = now
             }
@@ -358,6 +392,7 @@ class InputLogic(private val host: Host) {
     // ------------------------------------------------------------ deleting
 
     fun onDelete(repeating: Boolean) {
+        spacedWord = null
         val ic = host.connection
         if (editor.isRaw || ic == null) { host.sendKey(KeyEvent.KEYCODE_DEL); return }
         deleteRepeats = if (repeating) deleteRepeats + 1 else 0
@@ -436,6 +471,7 @@ class InputLogic(private val host: Host) {
 
     /** Swipe left from delete: select [words] words, then delete them when [done]. */
     fun onDeleteSwipe(words: Int, done: Boolean) {
+        spacedWord = null
         val ic = host.connection ?: return
         if (swipeAnchor < 0) {
             if (done) return
@@ -478,6 +514,7 @@ class InputLogic(private val host: Host) {
 
     /** A suggestion from the strip was tapped. */
     fun onPick(text: String, emoji: Boolean) {
+        spacedWord = null
         val ic = host.connection ?: return
         ic.beginBatchEdit()
         if (emoji) {
@@ -520,6 +557,7 @@ class InputLogic(private val host: Host) {
 
     /** Moves the cursor [steps] characters (back when negative). */
     fun onCursorSteps(steps: Int) {
+        spacedWord = null
         val ic = host.connection ?: return
         if (composing.isNotEmpty) finishComposing(ic)
         autoSpaceInserted = false
@@ -545,6 +583,7 @@ class InputLogic(private val host: Host) {
 
     /** Cursor swipes: back to the start of a word, or on to the end of one. */
     fun onCursorWords(words: Int) {
+        spacedWord = null
         val ic = host.connection ?: return
         val pos = if (words < 0) cursorStart else cursorEnd
         if (pos < 0 || editor.isRaw) {
@@ -586,8 +625,13 @@ class InputLogic(private val host: Host) {
     }
 
     fun updateSuggestions() {
+        resultStale = true
+        host.onInputChanged()
+    }
+
+    private fun suggest(): SuggestionResult {
         val engine = host.engine
-        result = if (composing.isNotEmpty && engine != null && useComposing) {
+        return if (composing.isNotEmpty && engine != null && useComposing) {
             engine.suggest(
                 composing, composingContext, host.keyGeometry(),
                 SuggestionOptions(
@@ -602,7 +646,6 @@ class InputLogic(private val host: Host) {
         } else {
             SuggestionResult.EMPTY
         }
-        host.onInputChanged()
     }
 
     /** Predicts the next word from the text before the cursor. */
@@ -641,6 +684,7 @@ class InputLogic(private val host: Host) {
             return
         }
         // Someone else moved the cursor or changed the text.
+        spacedWord = null
         pending.clear()
         pendingAt.clear()
         expectedStart = newStart
@@ -739,9 +783,14 @@ class InputLogic(private val host: Host) {
 
     // ------------------------------------------------------------ editing primitives
 
-    /** Commits the word being typed, corrected if [autocorrect] (and if [sureOnly], only when the correction is sure). */
-    private fun commitComposing(ic: InputConnection, separator: String, autocorrect: Boolean, sureOnly: Boolean = false) {
+    /**
+     * Commits the word being typed, corrected if [autocorrect] (and if [sureOnly], only when
+     * the correction is sure), and returns what it became.
+     */
+    private fun commitComposing(ic: InputConnection, separator: String, autocorrect: Boolean, sureOnly: Boolean = false): String {
         val typed = composing.toString()
+        val before = spacedWord
+        spacedWord = null
         // Where addresses are typed, "." and "/" carry one on: a word is corrected by a space,
         // or by searching (the address bar's enter goes to what was typed).
         val trigger = !editor.takesAddresses || separator == " " || (separator.isEmpty() && !editor.isUrl)
@@ -749,11 +798,43 @@ class InputLogic(private val host: Host) {
             result.autoCorrection
         } else null
         val word = correction ?: typed
+        if (before != null && autocorrect && trigger && !sureOnly && !composingRestored && settings.autoCorrect && editor.autoCorrectAllowed) {
+            rejoin(ic, before, typed, word, separator)?.let { return it }
+        }
+        // Left as typed, what looks like a slip isn't learned: it would come to count as a word.
+        val slip = correction == null && result.slipLike
         commitText(ic, word + separator)
         if (correction != null && correction != typed) lastCorrection = Correction(typed, correction, separator, expectedEnd)
-        if (word == undone) insist(word)
-        learn(word)
+        val insisted = word == undone
+        if (insisted) insist(word)
+        if (insisted || !slip) learn(word)
+        if ('\'' in word && settings.learn && editor.learningAllowed) {
+            // Whose apostrophe it was: typed, or put in by the correction.
+            host.engine?.noteApostrophe(added = '\'' !in typed && '’' !in typed)
+        }
         resetComposing()
+        return word
+    }
+
+    /**
+     * The word being typed and the one before it, [before], put back together, if the space
+     * between them was the space bar caught mid-word. [word] is what the word being typed
+     * would otherwise become. Returns the one word they became, or null if they are two.
+     */
+    private fun rejoin(ic: InputConnection, before: Spaced, typed: String, word: String, separator: String): String? {
+        val engine = host.engine ?: return null
+        // Only if the text still ends with the two, just as they were typed.
+        val expected = before.committed + " " + typed
+        if (ic.getTextBeforeCursor(expected.length, 0)?.toString() != expected) return null
+        val joined = engine.rejoin(before.typed, before.committed, composing, word, before.x, before.y, before.context, host.keyGeometry())
+            ?: return null
+        commitText(ic, "")
+        deleteBefore(ic, before.committed.length + 1)
+        composingContext = before.context
+        commitText(ic, joined + separator)
+        learn(joined)
+        resetComposing()
+        return joined
     }
 
     /**

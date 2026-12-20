@@ -32,6 +32,27 @@ class KeyGeometry(
     }
 
     /**
+     * The other way round: a tap at ([x], [y]) that hit the space bar near its top, under a
+     * letter, may have meant that letter ("belie e" is "believe"). The letter, and what
+     * reading the tap as it costs; null when the tap was well into the bar, or not known.
+     */
+    fun letterAboveSpace(x: Float, y: Float): Pair<Char, Float>? {
+        val s = space ?: return null
+        if (x.isNaN() || y.isNaN() || x < s[0] || x > s[1]) return null
+        val depth = ((y - s[2]) / keyHeight).coerceAtLeast(0f)
+        if (depth > LETTER_MAX_DEPTH) return null
+        var letter: Char? = null
+        var nearest = keyWidth * 0.75f
+        for ((c, keys) in centers) for (key in keys) {
+            // Only the row resting on the bar.
+            if (key[1] > s[2] || s[2] - key[1] > keyHeight) continue
+            val dx = kotlin.math.abs(x - key[0])
+            if (dx < nearest) { nearest = dx; letter = c }
+        }
+        return letter?.let { it to SPACE_EDGE_COST + SPACE_COST_SLOPE * depth }
+    }
+
+    /**
      * Center of a key that types [c] (folded), or null when the layout has none. With
      * a point, the key nearest it; otherwise the first.
      */
@@ -63,6 +84,8 @@ class KeyGeometry(
         const val SPACE_COST_SLOPE = 1.6f
         /** ...down to this at the key's edge with the bar. */
         const val SPACE_EDGE_COST = 0.45f
+        /** A tap this far into the space bar, in key heights, was a space and nothing else. */
+        const val LETTER_MAX_DEPTH = 0.4f
 
         /** A plain QWERTY grid with the space bar under C to N, handy for tests. */
         fun qwerty(keyWidth: Float = 100f, keyHeight: Float = 140f): KeyGeometry {

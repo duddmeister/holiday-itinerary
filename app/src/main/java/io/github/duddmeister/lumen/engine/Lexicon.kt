@@ -147,6 +147,20 @@ class Lexicon private constructor(
         visit(0, 0, query, rows, collector, false)
     }
 
+    /**
+     * Like [fuzzySearch], for words run together: reports every word within [FuzzyQuery.maxCost]
+     * of the first [length] letters of the query, for each such length.
+     */
+    fun fuzzyPrefixes(query: FuzzyQuery, collector: (node: Int, length: Int, cost: Float) -> Unit) {
+        val n = query.input.length
+        if (n == 0) return
+        val rows = Array(MAX_DEPTH + 1) { FloatArray(n + 1) }
+        val root = rows[0]
+        root[0] = 0f
+        for (i in 1..n) root[i] = root[i - 1] + query.deleteCost(i - 1)
+        visit(0, 0, query, rows, { _, _, _ -> }, true, collector)
+    }
+
     private fun visit(
         node: Int,
         depth: Int,
@@ -154,11 +168,14 @@ class Lexicon private constructor(
         rows: Array<FloatArray>,
         collector: (Int, Float, Boolean) -> Unit,
         completionsTaken: Boolean,
+        prefixes: ((Int, Int, Float) -> Unit)? = null,
     ) {
         val n = q.input.length
         val row = rows[depth]
         var taken = completionsTaken
-        if (depth > 0) {
+        if (depth > 0 && prefixes != null) {
+            if (freq[node] >= 0) for (i in 1..n) if (row[i] <= q.maxCost) prefixes(node, i, row[i])
+        } else if (depth > 0) {
             val cost = row[n]
             if (freq[node] >= 0 && cost <= q.maxCost) collector(node, cost, false)
             if (!taken && depth >= n && cost <= q.completionCost && bestBelow[node] >= 0) {
@@ -193,7 +210,7 @@ class Lexicon private constructor(
                 next[i] = v
                 if (v < min) min = v
             }
-            if (min <= q.maxCost || swapWithin(c, row, q)) visit(child, depth + 1, q, rows, collector, taken)
+            if (min <= q.maxCost || swapWithin(c, row, q)) visit(child, depth + 1, q, rows, collector, taken, prefixes)
             child = nextSibling[child]
         }
     }
@@ -212,6 +229,10 @@ class Lexicon private constructor(
 
     companion object {
         private const val MAX_DEPTH = 48
+        /** The dictionary's scale: the commonest word there could be is this frequent... */
+        const val MAX_FREQUENCY = 255
+        /** ...and a word half as common as another scores this much less. */
+        const val POINTS_PER_BIT = 8.6f
         const val TRANSPOSE_COST = 0.6f
         /** A letter missed out of a word (measured on simulated typing; see [FuzzyQuery.insertCost]). */
         const val DROPPED_COST = 0.75f
