@@ -16,12 +16,15 @@ class KeyboardTest {
      * Types [script] on a new keyboard and returns the text. Each character is tapped
      * squarely on its key; "_x" is a tap on the space bar just under the key of letter x,
      * as a thumb reaching for x lands (or a space that happened to land there); "<" is
-     * backspace.
+     * backspace. The text field reports each change back after [reportDelay] ms: longer
+     * than the 400 ms between taps, and the keyboard is working from its own count of
+     * where the cursor is.
      */
-    private fun type(script: String, history: UserHistory = UserHistory(), learn: Boolean = true): String {
+    private fun type(script: String, history: UserHistory = UserHistory(), learn: Boolean = true, reportDelay: Long = 12): String {
         val clock = SimClock.get()
         clock.reset()
         val ime = SimIme(assets.engine(history), FakeEditor())
+        ime.editor.updateDelay = { reportDelay }
         ime.logic.settings.learn = learn
         ime.start(Field.MESSAGE)
         val space = ime.layout.keys.first { it.code == KeyCodes.SPACE }.bounds
@@ -82,6 +85,16 @@ class KeyboardTest {
         assertEquals("Where r u working now", type("where r u working now"))
         assertEquals("Ok c u later", type("ok c u later"))
         assertEquals("Wow v v impressed", type("wow v v impressed"))
+    }
+
+    @Test
+    fun worksWhenTheTextFieldIsSlowToReportBack() {
+        for (delay in listOf(150L, 900L, 2500L)) {
+            assertEquals("$delay ms", "I believe you", type("i belie_ve you", reportDelay = delay))
+            assertEquals("$delay ms", "I belie e ok", type("i belie_ve < ok", reportDelay = delay))
+            assertEquals("$delay ms", "I belie e. I belie e ", type("i belie_ve <. i belie_ve ", reportDelay = delay))
+            assertEquals("$delay ms", "Where r u working now", type("where r u working now", reportDelay = delay))
+        }
     }
 
     @Test
