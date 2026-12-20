@@ -48,6 +48,10 @@ class UserHistory {
 
     fun count(word: CharSequence): Int = entry(word)?.count ?: 0
 
+    /** How often [word] has been typed straight after [previous]. */
+    fun pairCount(previous: CharSequence, word: CharSequence): Int =
+        pairs[CharFolding.fold(previous) + SEPARATOR + CharFolding.fold(word)]?.count ?: 0
+
     /**
      * Frequency bonus (0 to [MAX_BOOST]) for a word the user types more than people in general
      * do, going by its dictionary [frequency] (0 for a word the dictionary lacks): a friend's

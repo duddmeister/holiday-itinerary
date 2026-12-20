@@ -106,3 +106,33 @@ jobs:
           path: |
             app/build/reports/
             app/build/test-results/
+
+  keyboard:
+    # The keyboard end to end, which needs no phone: taps on the real layout, through the
+    # input logic and the engine, into a stand-in for a text field (tools/typing-sim).
+    # A job of its own: the APKs don't wait for it.
+    name: Keyboard tests on the typing simulator
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Engine and keyboard tests
+        run: ./gradlew -p tools/typing-sim --stacktrace test
+
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: keyboard-test-reports
+          path: |
+            tools/typing-sim/build/reports/
+            tools/typing-sim/build/test-results/

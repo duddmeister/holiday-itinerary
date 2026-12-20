@@ -286,14 +286,30 @@ class SuggestionEngineTest {
         // The space bar was hit just under "v": "belie e" is "believe", "ha e" is "have".
         assertEquals("believe", rejoin("belie", "e"))
         assertEquals("have", rejoin("ha", "e"))
-        // A space that meant nothing: "th e" is "the".
-        assertEquals("the", rejoin("th", "e", before = "in"))
+        // Only a space in place of a letter. Letters typed as words stay two ("r u" isn't
+        // "RU"), and so does a word with a letter after it that isn't its ending.
+        assertNull(rejoin("r", "u", before = "where"))
+        assertNull(rejoin("dog", "s", before = "the"))
+        assertNull(rejoin("for", "m", before = "is"))
+        assertNull(rejoin("th", "e", before = "in"))
         // A tap well into the bar was a space: "so e" stays.
         assertNull(rejoin("so", "e", y = 3.6f * geometry.keyHeight))
         // Two real words stay two, and so do words that only make one by dropping letters.
         assertNull(rejoin("a", "bit"))
         assertNull(rejoin("did", "u", before = "what"))
         assertNull(rejoin("be", "nice", x = geometry.center('n')!![0]))
+        // Taken apart again by the user and kept so, the two stay two.
+        val engine = TestAssets.engine()
+        fun again() = engine.rejoin(tapped("belie"), "belie", tapped("e"), "e", bar[0], bar[1], listOf("I"), geometry)
+        assertEquals("believe", again())
+        engine.rejectAutoCorrection("e", System.currentTimeMillis(), first = "belie")
+        assertNull(again())
+        // So do two words typed one after the other a few times already ("a count", under "c").
+        fun account(e: SuggestionEngine) = e.rejoin(tapped("a"), "a", tapped("count"), "count", geometry.center('c')!![0], bar[1], listOf("my"), geometry)
+        assertEquals("account", account(shared))
+        val habit = TestAssets.engine()
+        repeat(3) { habit.learn("count", "a", System.currentTimeMillis()) }
+        assertNull(account(habit))
     }
 
     /** Words run together where both were mistyped, or a letter was tapped after the space. */

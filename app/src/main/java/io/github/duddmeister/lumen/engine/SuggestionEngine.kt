@@ -65,6 +65,9 @@ class SuggestionEngine(
     /** Typed words whose autocorrection the user undid; respected for the rest of the session. */
     private val rejected = HashSet<String>()
 
+    /** Pairs of words the user took apart again after they were made one; likewise. */
+    private val unjoined = HashSet<String>()
+
     private class Candidate(val text: String, var score: Float, var cost: Float, var kind: Suggestion.Kind, val freq: Int, val base: Int = freq) {
         /** For words read apart: whether anything but the reading itself says so (a tap above the space bar, a word put right). */
         var evident = false
@@ -239,11 +242,14 @@ class SuggestionEngine(
 
     /**
      * Whether two words typed with a space between were one: the space bar was caught in the
-     * middle of it, in place of the letter above ("belie e" is "believe", "ha e" is "have")
-     * or as well as the letters ("th e" is "the"). [first] is the earlier word as typed and
-     * [committed] what it became; [second] is the word being typed and [kept] what a space
-     * would make it; the space between them was tapped at ([spaceX], [spaceY]). Returns the
-     * one word, or null to leave them as two.
+     * middle of it, in place of the letter above ("belie e" is "believe", "ha e" is "have").
+     * [first] is the earlier word as typed and [committed] what it became; [second] is the
+     * word being typed and [kept] what a space would make it; the space between them was
+     * tapped at ([spaceX], [spaceY]). Returns the one word, or null to leave them as two.
+     *
+     * Only a tap near the top of the bar, under a letter, is read so. A space that meant
+     * nothing at all ("th e") is not: on simulated typing that reading was wrong nine times
+     * in ten, making one word of two typed right ("r u", "dog s").
      */
     fun rejoin(
         first: TypedWord, committed: String, second: TypedWord, kept: String, spaceX: Float, spaceY: Float,
@@ -252,35 +258,37 @@ class SuggestionEngine(
         if (geometry == null || first.isEmpty || second.isEmpty || ' ' in committed || ' ' in kept) return null
         if (first.length + second.length > MAX_JOIN_LENGTH) return null
         if (first.chars.any { it.isDigit() } || second.chars.any { it.isDigit() }) return null
+        if (keptApart(committed, kept)) return null
+        val (letter, spaceCost) = geometry.letterAboveSpace(spaceX, spaceY) ?: return null
         val previous = context.lastOrNull()
         // What the two are worth as they stand.
         val apart = worthAsWord(committed, previous) + worthAsWord(kept, committed) - SPLIT_WORD_OFFSET
+        val joined = first.slice(0, first.length)
+        joined.add(letter, spaceX, spaceY)
+        for (i in 0 until second.length) joined.add(second.chars[i], second.tapX(i), second.tapY(i))
         var best: String? = null
         var bestScore = Float.NEGATIVE_INFINITY
-        fun read(joined: TypedWord, spaceCost: Float) {
-            val folded = CharFolding.fold(joined.toString())
-            // The letters as they stand, or with one near miss: anything looser would make
-            // one word of two by dropping the second ("did u" isn't "did").
-            lexicon.fuzzySearch(SpatialQuery(joined, geometry, folded, JOIN_MAX_COST, -1f, 0)) { found, cost, isCompletion ->
-                if (isCompletion || !lexicon.isSuggestable(found)) return@fuzzySearch
-                val text = lexicon.wordAt(found)
-                val base = lexicon.frequency(found)
-                if (base < MIN_AUTOCORRECT_FREQ) return@fuzzySearch
-                val score = base + history.boost(text, base) + pairBonus(previous, text, base) - COST_WEIGHT * (cost + spaceCost)
-                if (score > bestScore) { bestScore = score; best = text }
-            }
+        // The letters as they stand, or with one near miss: anything looser would make one
+        // word of two by dropping the second ("did u" isn't "did").
+        lexicon.fuzzySearch(SpatialQuery(joined, geometry, CharFolding.fold(joined.toString()), JOIN_MAX_COST, -1f, 0)) { found, cost, isCompletion ->
+            if (isCompletion || !lexicon.isSuggestable(found)) return@fuzzySearch
+            val text = lexicon.wordAt(found)
+            val base = lexicon.frequency(found)
+            if (base < MIN_AUTOCORRECT_FREQ) return@fuzzySearch
+            val score = base + history.boost(text, base) + pairBonus(previous, text, base) - COST_WEIGHT * (cost + spaceCost)
+            if (score > bestScore) { bestScore = score; best = text }
         }
-        geometry.letterAboveSpace(spaceX, spaceY)?.let { (letter, cost) ->
-            val joined = first.slice(0, first.length)
-            joined.add(letter, spaceX, spaceY)
-            for (i in 0 until second.length) joined.add(second.chars[i], second.tapX(i), second.tapY(i))
-            read(joined, cost)
-        }
-        val joined = first.slice(0, first.length)
-        for (i in 0 until second.length) joined.add(second.chars[i], second.tapX(i), second.tapY(i))
-        read(joined, STRAY_SPACE_COST)
         return best?.takeIf { bestScore - apart >= JOIN_MARGIN }?.let { applyCase(it, first) }
     }
+
+    /**
+     * Whether [first] and [second] are two words to this user: taken apart again after being
+     * made one, or typed one after the other a few times already.
+     */
+    private fun keptApart(first: String, second: String): Boolean =
+        pairKey(first, second) in unjoined || history.pairCount(first, second) >= LEARNED_THRESHOLD
+
+    private fun pairKey(first: String, second: String) = CharFolding.fold(first) + " " + CharFolding.fold(second)
 
     /** What [text] is worth as a word after [previous]: little, if it isn't one. */
     private fun worthAsWord(text: String, previous: String?): Float {
@@ -601,10 +609,13 @@ class SuggestionEngine(
     /**
      * The user insisted on [typed] over its correction (picked it, or kept it after undoing the
      * correction): it is never corrected again, and is learned as theirs at once if [learn].
+     * If the correction had made one word of it and the word before, [first], the two stay
+     * two words from now on.
      */
-    fun rejectAutoCorrection(typed: String, now: Long, learn: Boolean = true) {
+    fun rejectAutoCorrection(typed: String, now: Long, learn: Boolean = true, first: String? = null) {
         rejected.add(CharFolding.fold(typed))
-        if (learn) history.record(typed, null, now, weight = LEARNED_THRESHOLD, confirmed = true)
+        if (first != null) unjoined.add(pairKey(first, typed))
+        if (learn) history.record(typed, first, now, weight = LEARNED_THRESHOLD, confirmed = true)
     }
 
     /**
@@ -715,10 +726,6 @@ class SuggestionEngine(
                 }
             }
         }
-        /**
-         * Frequency points for each bit (doubling) of how much likelier a word is after the one
-         * before than in general: about what a doubling is worth on the dictionary's scale.
-         */
         /** What the word before says is kept within these bits: a word that doesn't belong there loses much, one that does gains less. */
         const val PAIR_MIN_BITS = -12f
         const val PAIR_MAX_BITS = 8f
@@ -747,8 +754,6 @@ class SuggestionEngine(
         const val JOIN_MAX_COST = 0.5f
         /** ...and it beats the two as they stand by this much. */
         const val JOIN_MARGIN = 50f
-        /** A tap on the space bar that meant nothing at all ("th e"). */
-        const val STRAY_SPACE_COST = 1.1f
         /** What a word Lumen doesn't know counts for, when weighing it against a reading that does without it. */
         const val UNKNOWN_WORTH = 30f
         /**

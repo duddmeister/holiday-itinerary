@@ -23,7 +23,8 @@ Android classes they need (a clock, a message loop) with stand-ins.
 - **The score** (`Score.kt`, `Main.kt`): what came out against what was meant, word by
   word: typed wrong and put right, left wrong, made into another word, or typed right
   and changed. `words.tsv` lists every word that went wrong, `commits.tsv` what the
-  engine was offered for each word, and `scripts/` sorts them into kinds of mistake.
+  engine was offered for each word, `joins.tsv` every two words that were made one, and
+  `scripts/` sorts them into kinds of mistake.
 - **A month of use** (`--month N`): one phone types N sentences with learning on, and a
   fixed set of sentences is scored before and after, to show whether learning helps or
   harms.
@@ -32,11 +33,17 @@ Android classes they need (a clock, a message loop) with stand-ins.
 
 ```sh
 cd tools/typing-sim
-gradle installDist test                 # builds it and runs the app's engine tests
+gradle installDist test                 # builds it; runs the app's engine tests and the keyboard's own
 ./bench.sh mylabel /tmp/out             # the standard benchmark, on data/*.txt
 ./quick.sh mylabel /tmp/out             # messages only
 build/install/typing-sim/bin/typing-sim --probe "to|he;I think|wjich^cxards"
+gradle test -Dsim.probe="i belie_ve you;where r u <"    # what the whole keyboard makes of each
 ```
+
+`--probe` asks the engine about single words. `-Dsim.probe` types on the whole keyboard,
+as `src/test/kotlin/sim/KeyboardTest.kt` does for what the engine's tests can't see
+(edits to text already written): each character is tapped squarely on its key, `_x` is
+a tap on the space bar just under the key of `x`, and `<` is backspace.
 
 `data/` holds sentences written for the benchmark (everyday messages, casual chat,
 searches, and messages full of names and slang). They are never used to build the
@@ -45,6 +52,7 @@ a bank, texts), fetch it with `tools/fetch_corpora.sh DIR`, make sentence files 
 `scripts/make_eval_sets.py DIR OUT`, and pass `OUT` as the third argument to
 `bench.sh`. That text is not in this repository.
 
-`scripts/breakdown.py`, `oracle.py` and `spaces.py` read a run's output and say what
-kinds of mistake are left, whether the engine had the right word among its suggestions,
-and how slips of the space bar were handled.
+`scripts/breakdown.py`, `oracle.py`, `spaces.py` and `joins.py` read a run's output and
+say what kinds of mistake are left, whether the engine had the right word among its
+suggestions, how slips of the space bar were handled, and which of the words it put
+together were really one.
