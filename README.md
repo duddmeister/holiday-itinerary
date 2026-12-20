@@ -34,7 +34,8 @@ Material You and a real frosted-glass theme) make it feel at home on any phone.
   for a likely fix. It corrects searches typed in the browser's address bar but never
   web addresses, and enter, which sends or searches straight away, makes only the
   corrections Lumen is sure of. One tap of backspace undoes a correction: keep your
-  word and Lumen learns it for good.
+  word and Lumen learns it for good. That goes for two words it made one, too: taken
+  apart again and kept, they stay two.
 - **Voice typing.** Tap the microphone in the toolbar and talk: your words appear
   as you speak, then land in the text with the right spaces and capitals. It
   listens in British or American English to match your spelling.

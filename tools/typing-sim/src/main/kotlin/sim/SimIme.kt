@@ -54,6 +54,14 @@ class SimIme(override val engine: SuggestionEngine?, val editor: FakeEditor) : I
     val commits = ArrayList<Commit>()
     var recording = false
 
+    /**
+     * Two words made one as a key ended the second ("belie e" to "believe"): the two as they
+     * were typed, and the end of the text before and after.
+     */
+    class Join(val first: String, val second: String, val before: String, val after: String)
+    /** Every such join since [joins] was last cleared, when [recording]. */
+    val joins = ArrayList<Join>()
+
     /** Taps that landed on a key that leaves the letters (symbols page, emoji): the user comes straight back. */
     var strayModeTaps = 0
         private set
@@ -161,15 +169,29 @@ class SimIme(override val engine: SuggestionEngine?, val editor: FakeEditor) : I
         if (key.code == KeyCodes.SHIFT) { onShiftUp(); return key }
         autoCapsSuppressed = false
         if (recording && logic.composing.isNotEmpty && (key.code == KeyCodes.SPACE || key.code == KeyCodes.ENTER || (key.code > 0 && !key.isLetter))) note()
-        when (key.code) {
-            KeyCodes.DELETE -> logic.onDelete(false)
-            KeyCodes.SPACE -> logic.onSpace(x, y)
-            KeyCodes.ENTER -> logic.onEnter()
-            KeyCodes.SYMBOLS, KeyCodes.SYMBOLS_MORE, KeyCodes.ALPHABET, KeyCodes.EMOJI -> strayModeTaps++
-            KeyCodes.TEXT -> logic.onText(key.text ?: key.label)
-            else -> typeCharacter(key.code, key.isLetter, x, y)
+        watchingForJoins {
+            when (key.code) {
+                KeyCodes.DELETE -> logic.onDelete(false)
+                KeyCodes.SPACE -> logic.onSpace(x, y)
+                KeyCodes.ENTER -> logic.onEnter()
+                KeyCodes.SYMBOLS, KeyCodes.SYMBOLS_MORE, KeyCodes.ALPHABET, KeyCodes.EMOJI -> strayModeTaps++
+                KeyCodes.TEXT -> logic.onText(key.text ?: key.label)
+                else -> typeCharacter(key.code, key.isLetter, x, y)
+            }
         }
         return key
+    }
+
+    /** Runs [key], and notes it if it changed the text before the word being typed: only a join does. */
+    private inline fun watchingForJoins(key: () -> Unit) {
+        val text = editor.text
+        val settled = if (recording && logic.composing.isNotEmpty) text.length - logic.composing.length else -1
+        val was = if (settled >= 0) text.toString() else ""
+        key()
+        if (settled >= 0 && !text.startsWith(was.substring(0, settled))) {
+            val typed = commits.takeLast(2).map { it.typed }
+            joins.add(Join(typed.first(), typed.last(), was.takeLast(48), text.toString().takeLast(48)))
+        }
     }
 
     /** Taps shift itself, as a typist reaching for a capital does. */
@@ -190,13 +212,13 @@ class SimIme(override val engine: SuggestionEngine?, val editor: FakeEditor) : I
     fun symbol(text: String, from: Key? = null) {
         autoCapsSuppressed = false
         if (recording && logic.composing.isNotEmpty && text != "'") note()
-        logic.onCharacter(text, from?.bounds?.centerX() ?: Float.NaN, from?.bounds?.centerY() ?: Float.NaN)
+        watchingForJoins { logic.onCharacter(text, from?.bounds?.centerX() ?: Float.NaN, from?.bounds?.centerY() ?: Float.NaN) }
     }
 
     fun enter() {
         autoCapsSuppressed = false
         if (recording && logic.composing.isNotEmpty) note()
-        logic.onEnter()
+        watchingForJoins { logic.onEnter() }
     }
 
     fun keyFor(c: Char): Key? = layout.keys.firstOrNull { it.code == c.code }

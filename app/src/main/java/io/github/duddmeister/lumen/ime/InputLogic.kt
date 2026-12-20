@@ -87,7 +87,11 @@ class InputLogic(private val host: Host) {
     private var autoSpaceInserted = false
     private var lastSpaceAt = 0L
 
-    private class Correction(val typed: String, val committed: String, val separator: String, val cursor: Int)
+    /**
+     * What ending a word did to it, for backspace to undo: [typed] became [committed]. If that
+     * made one word of two ("belie e" to "believe"), [first] is the earlier one as it stood.
+     */
+    private class Correction(val typed: String, val committed: String, val separator: String, val cursor: Int, val first: String? = null)
 
     /** A word a tap on the space bar just ended: as typed, what it became, the words before it, and where the bar was tapped. */
     private class Spaced(val typed: TypedWord, val committed: String, val context: List<String>, val x: Float, val y: Float)
@@ -101,6 +105,8 @@ class InputLogic(private val host: Host) {
 
     /** A word put back by undoing its correction: kept as it is, it is the user's; changed, the correction may come back. */
     private var undone: String? = null
+    /** The word before [undone], when undoing took the two apart again: kept so, they stay two words. */
+    private var undoneFirst: String? = null
     private var lastCorrection: Correction? = null
 
     private var expectedStart = -1
@@ -191,6 +197,7 @@ class InputLogic(private val host: Host) {
     private fun resetComposing() {
         undone?.let { host.engine?.releaseAutoCorrection(it) }
         undone = null
+        undoneFirst = null
         composing.clear()
         composingRestored = false
         composeStart = -1
@@ -331,12 +338,7 @@ class InputLogic(private val host: Host) {
         ic.beginBatchEdit()
         when {
             composing.isNotEmpty -> {
-                val typed = composing.slice(0, composing.length)
-                val context = composingContext
-                val restored = composingRestored
-                val word = commitComposing(ic, " ", autocorrect = true)
-                // A word typed just now, tap by tap, may turn out to be the first half of one.
-                spacedWord = if (restored || x.isNaN() || ' ' in word) null else Spaced(typed, word, context, x, y)
+                commitComposing(ic, " ", autocorrect = true, spaceX = x, spaceY = y)
                 autoSpaceInserted = false
                 lastSpaceAt = now
             }
@@ -407,9 +409,11 @@ class InputLogic(private val host: Host) {
         val undo = lastCorrection
         lastCorrection = null
         if (undo != null && !repeating && expectedEnd == undo.cursor && expectedStart == undo.cursor) {
-            // Backspace right after an autocorrection restores what was typed.
+            // Backspace right after an autocorrection restores what was typed: two words, if
+            // it had made one of them.
             ic.beginBatchEdit()
             deleteBefore(ic, undo.committed.length + undo.separator.length)
+            if (undo.first != null) commitText(ic, undo.first + " ")
             composingContext = readContext(ic)
             composing.set(undo.typed)
             composingRestored = true
@@ -417,6 +421,7 @@ class InputLogic(private val host: Host) {
             ic.endBatchEdit()
             host.engine?.holdAutoCorrection(undo.typed)
             undone = undo.typed
+            undoneFirst = undo.first
             autoSpaceInserted = false
             updateSuggestions()
             return
@@ -785,9 +790,13 @@ class InputLogic(private val host: Host) {
 
     /**
      * Commits the word being typed, corrected if [autocorrect] (and if [sureOnly], only when
-     * the correction is sure), and returns what it became.
+     * the correction is sure). ([spaceX], [spaceY]) is where the space bar was tapped, when
+     * that is what ended the word.
      */
-    private fun commitComposing(ic: InputConnection, separator: String, autocorrect: Boolean, sureOnly: Boolean = false): String {
+    private fun commitComposing(
+        ic: InputConnection, separator: String, autocorrect: Boolean, sureOnly: Boolean = false,
+        spaceX: Float = Float.NaN, spaceY: Float = Float.NaN,
+    ) {
         val typed = composing.toString()
         val before = spacedWord
         spacedWord = null
@@ -799,7 +808,8 @@ class InputLogic(private val host: Host) {
         } else null
         val word = correction ?: typed
         if (before != null && autocorrect && trigger && !sureOnly && !composingRestored && settings.autoCorrect && editor.autoCorrectAllowed) {
-            rejoin(ic, before, typed, word, separator)?.let { return it }
+            // One word made of two isn't taken for the first half of another.
+            if (rejoin(ic, before, typed, word, separator)) return
         }
         // Left as typed, what looks like a slip isn't learned: it would come to count as a word.
         val slip = correction == null && result.slipLike
@@ -812,29 +822,34 @@ class InputLogic(private val host: Host) {
             // Whose apostrophe it was: typed, or put in by the correction.
             host.engine?.noteApostrophe(added = '\'' !in typed && '’' !in typed)
         }
+        // A word typed just now, tap by tap, may turn out to be the first half of one.
+        if (!spaceX.isNaN() && !composingRestored && ' ' !in word) {
+            spacedWord = Spaced(composing.slice(0, composing.length), word, composingContext, spaceX, spaceY)
+        }
         resetComposing()
-        return word
     }
 
     /**
      * The word being typed and the one before it, [before], put back together, if the space
      * between them was the space bar caught mid-word. [word] is what the word being typed
-     * would otherwise become. Returns the one word they became, or null if they are two.
+     * would otherwise become. Returns whether they became one word. Backspace then takes
+     * them apart again, as it undoes any correction.
      */
-    private fun rejoin(ic: InputConnection, before: Spaced, typed: String, word: String, separator: String): String? {
-        val engine = host.engine ?: return null
+    private fun rejoin(ic: InputConnection, before: Spaced, typed: String, word: String, separator: String): Boolean {
+        val engine = host.engine ?: return false
         // Only if the text still ends with the two, just as they were typed.
         val expected = before.committed + " " + typed
-        if (ic.getTextBeforeCursor(expected.length, 0)?.toString() != expected) return null
+        if (ic.getTextBeforeCursor(expected.length, 0)?.toString() != expected) return false
         val joined = engine.rejoin(before.typed, before.committed, composing, word, before.x, before.y, before.context, host.keyGeometry())
-            ?: return null
+            ?: return false
         commitText(ic, "")
         deleteBefore(ic, before.committed.length + 1)
         composingContext = before.context
         commitText(ic, joined + separator)
+        lastCorrection = Correction(typed, joined, separator, expectedEnd, first = before.committed)
         learn(joined)
         resetComposing()
-        return joined
+        return true
     }
 
     /**
@@ -877,10 +892,15 @@ class InputLogic(private val host: Host) {
         resetComposing()
     }
 
-    /** The user insisted on [word] over its correction: it is theirs (learned where learning is allowed). */
+    /**
+     * The user insisted on [word] over its correction: it is theirs (learned where learning is
+     * allowed). If the correction had made one word of it and the word before, they stay two.
+     */
     private fun insist(word: String) {
+        val first = undoneFirst
         undone = null
-        host.engine?.rejectAutoCorrection(word, System.currentTimeMillis(), learn = settings.learn && editor.learningAllowed)
+        undoneFirst = null
+        host.engine?.rejectAutoCorrection(word, System.currentTimeMillis(), learn = settings.learn && editor.learningAllowed, first = first)
     }
 
     private fun learn(word: String) {

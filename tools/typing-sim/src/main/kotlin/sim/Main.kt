@@ -46,7 +46,7 @@ class Phone(assets: Assets, val profile: Profile, misspellings: Map<String, List
         get() = ime.logic.settings.learn
         set(value) { ime.logic.settings.learn = value }
 
-    class Typed(val raw: String, val out: String, val taps: Int, val slips: Int, val commits: List<SimIme.Commit>)
+    class Typed(val raw: String, val out: String, val taps: Int, val slips: Int, val commits: List<SimIme.Commit>, val joins: List<SimIme.Join>)
 
     var recording: Boolean
         get() = ime.recording
@@ -57,8 +57,9 @@ class Phone(assets: Assets, val profile: Profile, misspellings: Map<String, List
         val raw = run(plain, strokes, field)
         val hands = Hands(ime, profile)
         ime.commits.clear()
+        ime.joins.clear()
         val out = run(ime, strokes, field, hands)
-        return Typed(raw, out, hands.taps, hands.slips, ime.commits.toList())
+        return Typed(raw, out, hands.taps, hands.slips, ime.commits.toList(), ime.joins.toList())
     }
 
     private fun run(ime: SimIme, strokes: List<Stroke>, field: Field, hands: Hands = Hands(ime, profile)): String {
@@ -125,6 +126,14 @@ private fun commits(s: Sentence, profile: Profile, t: Phone.Typed, out: StringBu
         out.append("${s.corpus}\t${profile.name}\t${s.index}\t${c.typed}\t${r.autoCorrection ?: ""}\t${r.typedIsWord}\t${r.sure}\t")
         out.append(c.context.takeLast(24).replace('\n', ' ')).append('\t')
         out.append(r.candidates.joinToString(" ") { "${it.text.replace(' ', '_')}:${it.kind.name[0]}:${"%.0f".format(it.score)}" }).append('\n')
+    }
+}
+
+/** Every two words made one in a sentence, for telling the ones that were one from the ones that weren't. */
+private fun joins(s: Sentence, profile: Profile, t: Phone.Typed, out: StringBuilder) {
+    for (j in t.joins) {
+        out.append("${s.corpus}\t${profile.name}\t${s.index}\t${j.first}\t${j.second}\t")
+        out.append("${j.before.replace('\n', ' ')}\t${j.after.replace('\n', ' ')}\t${s.text}\n")
     }
 }
 
@@ -268,7 +277,10 @@ fun main(args: Array<String>) {
     } else {
         val detail = StringBuilder("corpus\tprofile\tsentence\tkind\tmeant\ttyped\tgot\tprevious\n")
         val sentences = StringBuilder()
-        class Result(val corpus: String, val profile: Profile, val tally: Tally, val detail: StringBuilder, val sentences: StringBuilder, val commits: StringBuilder = StringBuilder())
+        class Result(
+            val corpus: String, val profile: Profile, val tally: Tally, val detail: StringBuilder, val sentences: StringBuilder,
+            val commits: StringBuilder = StringBuilder(), val joins: StringBuilder = StringBuilder(),
+        )
         val jobs = corpora.flatMap { (name, list) ->
             profiles.map { profile ->
                 Callable {
@@ -279,6 +291,7 @@ fun main(args: Array<String>) {
                         val typed = phone.type(s.text, seed(s, profile, trial), field)
                         score(s, profile, typed, r.tally, r.detail, r.sentences)
                         commits(s, profile, typed, r.commits)
+                        joins(s, profile, typed, r.joins)
                     }
                     r
                 }
@@ -298,8 +311,10 @@ fun main(args: Array<String>) {
         }
         val all = Tally()
         val commits = StringBuilder("corpus\tprofile\tsentence\ttyped\tauto\tword\tsure\tbefore\tcandidates\n")
-        for (r in results) { all.add(r.tally); detail.append(r.detail); sentences.append(r.sentences); commits.append(r.commits) }
+        val joins = StringBuilder("corpus\tprofile\tsentence\tfirst\tsecond\tbefore\tafter\tmeant\n")
+        for (r in results) { all.add(r.tally); detail.append(r.detail); sentences.append(r.sentences); commits.append(r.commits); joins.append(r.joins) }
         File(out, "commits.tsv").writeText(commits.toString())
+        File(out, "joins.tsv").writeText(joins.toString())
         report.append("%-10s %-8s %s\n".format("ALL", "all", all))
         table.append("ALL\tall\t${all.row()}\n")
         File(out, "words.tsv").writeText(detail.toString())

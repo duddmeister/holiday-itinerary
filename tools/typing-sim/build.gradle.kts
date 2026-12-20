@@ -33,6 +33,8 @@ sourceSets {
         kotlin.srcDir("$app/test/java")
         kotlin.include("io/github/duddmeister/lumen/engine/**")
         kotlin.include("io/github/duddmeister/lumen/keyboard/**")
+        // The simulator's own tests: the keyboard end to end, which needs the fakes.
+        kotlin.include("sim/**")
         compileClasspath = stubs.output + compileClasspath
         runtimeClasspath = stubs.output + runtimeClasspath
     }
@@ -57,7 +59,13 @@ tasks.jar { from(stubs.output) }
 
 tasks.test {
     systemProperty("lumen.assets", "${rootDir}/../../app/src/main/assets")
+    System.getProperty("sim.probe")?.let { systemProperty("sim.probe", it) }
     maxHeapSize = "3g"
     outputs.upToDateWhen { false }
-    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        // -Dsim.probe="have you_ve_ver.;where r u" prints what the keyboard makes of each (see KeyboardTest).
+        showStandardStreams = System.getProperty("sim.probe") != null
+    }
 }
