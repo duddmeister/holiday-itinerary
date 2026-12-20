@@ -19,16 +19,22 @@ Material You and a real frosted-glass theme) make it feel at home on any phone.
 - **Autocorrect that knows the keyboard.** It weighs which keys are neighbours and
   exactly where you tapped, so a slip is fixed even when it spells another word
   (`bur` → `but`), as is a letter that never registered (`wich` → `which`, `th` →
-  `the`) or a spelling mistake (`inconsistant` → `inconsistent`). It reads the word
-  before (`thank tou` → `thank you`, `I jeep` → `I keep`) and pulls apart words run
-  together, whether the spaces were missed (`letmeknow`) or landed on a letter just
-  above the space bar (`imnnotn` → `I'm not`). From the second letter on, the middle
-  word in the suggestion strip is what a space will type. It adds missing apostrophes
-  (`theyre` → `they're`), leaves chat shorthand alone (`ngl`, `ppl`, `nah`), and changes a
-  word it doesn't know only for a likely fix, so names, shops and slang stay as you typed
-  them. It corrects searches typed in the browser's address bar but never web addresses,
-  and enter, which sends or searches straight away, makes only the corrections Lumen is
-  sure of. One tap of backspace undoes a correction: keep your word and Lumen learns it.
+  `the`) or a spelling mistake (`inconsistant` → `inconsistent`). It knows which words
+  follow which, from thirty million words of everyday conversation, so a real word in
+  the wrong place gives way (`to he shop` → `to the shop`, `I jeep` → `I keep`) and one
+  in the right place stays (`a pint`, `day off`). It pulls apart words run together,
+  whether the spaces were missed (`letmeknow`), landed on a letter just above the space
+  bar (`imnnotn` → `I'm not`), or both words were mistyped too (`zendntk` → `send to`),
+  and puts back together a word the space bar cut in two (`belie e` → `believe`).
+  From the second letter on, the middle word in the suggestion strip is what a space
+  will type. It adds missing apostrophes (`theyre` → `they're`), and learns whether
+  you leave them to it (then `its a nice day` becomes `it's`) or type your own (then
+  `its` stays). It leaves chat shorthand alone (`ngl`, `ppl`, `nah`), as it does names
+  and abbreviations typed with their capitals, and changes a word it doesn't know only
+  for a likely fix. It corrects searches typed in the browser's address bar but never
+  web addresses, and enter, which sends or searches straight away, makes only the
+  corrections Lumen is sure of. One tap of backspace undoes a correction: keep your
+  word and Lumen learns it for good.
 - **Voice typing.** Tap the microphone in the toolbar and talk: your words appear
   as you speak, then land in the text with the right spaces and capitals. It
   listens in British or American English to match your spelling.
@@ -44,7 +50,9 @@ Material You and a real frosted-glass theme) make it feel at home on any phone.
   web with the text you've selected already filled in.
 - **Learns you, privately.** New words and phrases are learned on the device and
   stay there unless you back them up, and Lumen never learns from password or
-  incognito fields.
+  incognito fields. It learns words, not slips: a stray letter or a near miss of a
+  common word is never taken for a word of yours, however often it happens, and words
+  everyone types all the time gain nothing from being typed again.
 - **Comes with you.** Back up your settings and the words Lumen has learned to a
   file you choose, then restore them on a new phone. The restored words join any
   it has learned there already.
@@ -159,7 +167,7 @@ You need JDK 17+ and the Android SDK (Android Studio is the easiest way).
 
 | Package | What lives there |
 | --- | --- |
-| `engine/` | Pure-Kotlin typing engine: a compact trie of 160,000 words (in American or British spelling), a weighted Damerau–Levenshtein search driven by a tap spatial model, a word-pair model for context, next-word prediction, on-device learning and emoji search. Unit-tested on the JVM. |
+| `engine/` | Pure-Kotlin typing engine: a compact trie of 160,000 words (in American or British spelling), a weighted Damerau–Levenshtein search driven by a tap spatial model, a word-pair model of 300,000 pairs for context, next-word prediction, on-device learning and emoji search. Unit-tested on the JVM. |
 | `keyboard/` | Layouts, the key painter, the icon set, `KeyboardView` (touch handling, rollover, long-press panels, flicks, cursor and delete swipes, animations). |
 | `ime/` | `LumenIME` (the input method service), `InputLogic` (composing, autocorrect with undo, smart spacing, cursor tracking), haptics and the engine loader. |
 | `update/` | The in-app updater: finds the latest GitHub release, downloads it and hands it to Android's package installer. |
@@ -170,6 +178,16 @@ You need JDK 17+ and the Android SDK (Android Studio is the easiest way).
 
 The dictionary, word-pair and emoji assets are generated from upstream data by the
 scripts in `tools/`; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+### How autocorrect is measured
+
+`tools/typing-sim` types thousands of sentences the way thumbs do: taps scattered
+around the keys on the real layout, letters missed, doubled and swapped, the space bar
+missed or caught mid-word. They go through the keyboard's own input logic and engine
+into a stand-in for a text field, and what comes out is compared with what was meant.
+It also types for simulated weeks, to check the keyboard doesn't get worse as it
+learns. Every change to autocorrect is judged on it; see
+[tools/typing-sim/README.md](tools/typing-sim/README.md).
 
 ## Privacy
 

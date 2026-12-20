@@ -580,7 +580,7 @@ class LumenIME : InputMethodService(), KeyboardView.Listener, SuggestionStripVie
             KeyCodes.SHIFT -> Unit
             KeyCodes.DELETE -> logic.onDelete(false)
             KeyCodes.SPACE -> {
-                logic.onSpace()
+                logic.onSpace(x, y)
                 if (symbolTyped && (mode == KeyboardMode.SYMBOLS || mode == KeyboardMode.SYMBOLS_MORE) && editor.mode == KeyboardMode.TEXT) {
                     setMode(KeyboardMode.TEXT)
                 }

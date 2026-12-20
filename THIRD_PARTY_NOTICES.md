@@ -7,17 +7,25 @@ following projects; their licences are reproduced below.
 | --- | --- | --- | --- |
 | English word lists (`app/src/main/assets/dict/en_US.txt`, `en_GB.txt` and their `_shortcuts.txt`) | [AOSP LatinIME](https://android.googlesource.com/platform/packages/inputmethods/LatinIME) `dictionaries/en_US_wordlist.combined.gz` and `en_GB_wordlist.combined.gz` | Apache License 2.0 | Dictionaries, frequencies and typo shortcuts |
 | English word pairs (`app/src/main/assets/dict/en_US_bigrams.txt` and `en_GB_bigrams.txt`) | [Taskmaster-1, -2 and -3](https://github.com/google-research-datasets/Taskmaster) dialogs, Google LLC | CC BY 4.0 | How likely a word is after the one before (autocorrect in context) |
-| English word pairs (as above) | 55 novels from [Project Gutenberg](https://www.gutenberg.org) (listed in `tools/build_bigrams.py`) | Public domain | As above |
+| English word pairs (as above) | [Topical-Chat](https://github.com/alexa/Topical-Chat) conversations, Amazon.com, Inc. | CDLA-Sharing-1.0 | As above |
+| English word pairs (as above) | [MultiWOZ 2.2](https://github.com/budzianowski/multiwoz) dialogs | MIT | As above |
+| English word pairs (as above) | [Common Voice](https://github.com/common-voice/common-voice) sentence collection (`server/data/en`), Mozilla | CC0 | As above |
 | Emoji list (`app/src/main/assets/emoji/emoji.txt`) | [Unicode emoji-test.txt 16.0](https://unicode.org/Public/emoji/16.0/emoji-test.txt) | Unicode License v3 | Emoji panel, ordering and skin tones |
 | Emoji keywords (`app/src/main/assets/emoji/keywords.txt`) | [GitHub gemoji](https://github.com/github/gemoji) `db/emoji.json` | MIT | Emoji suggestions |
 
-The files were converted with `tools/build_dictionary.py`, `tools/build_bigrams.py` and `tools/build_emoji.py`.
+The files were converted with `tools/build_dictionary.py`, `tools/build_bigrams.py` (both run by
+`tools/build_all.sh`, on text fetched by `tools/fetch_corpora.sh`) and `tools/build_emoji.py`.
 Lumen adds a small list of newer everyday words to the dictionary and writes its own
 starter phrase list (`en_US_predictions.txt`). The British English dictionary is the
 US one in British spelling, using the en_GB list's spellings (see the script).
 The word-pair files hold no text from their sources, only how much more often
 one word follows another there than it occurs in general. The same word counts
-nudge the dictionaries' frequencies toward everyday usage (see the scripts).
+move the dictionaries' frequencies toward everyday usage (see the scripts).
+
+The typing benchmark in `tools/typing-sim` can also read text from other projects
+(Reddit comments from GoEmotions, Banking77, CLINC150, the SMS Spam Collection) to
+measure the keyboard on. That text is fetched when the benchmark is run; none of it,
+and nothing derived from it, is in the app or in this repository.
 
 ---
 
@@ -222,7 +230,7 @@ Includes Dictionaries © Lexiteria LLC.  Used by permission.
 ## Taskmaster — Creative Commons Attribution 4.0
 
 Lumen's word-pair statistics, and adjustments to its dictionaries' word frequencies,
-are derived from the Taskmaster dialogs:
+are derived in part from the Taskmaster dialogs:
 
 - Taskmaster-1: the work of Bill Byrne, Karthik Krishnamoorthi, Chinnadhurai Sankar,
   Arvind Neelakantan, Amit Dubey, Kyu-Young Kim and Andy Cedilnik from Google LLC.
@@ -234,15 +242,59 @@ are derived from the Taskmaster dialogs:
 Each is made available under the Creative Commons Attribution 4.0 International
 License: https://creativecommons.org/licenses/by/4.0/. Lumen counted the words and
 word pairs in the dialogs and keeps only figures derived from those counts, combined
-with the books below; it does not include the dialogs themselves.
+with the sources below; it does not include the dialogs themselves.
 
 ---
 
-## Project Gutenberg books — public domain
+## Topical-Chat — Community Data License Agreement, Sharing, Version 1.0
 
-The 55 novels listed in `tools/build_bigrams.py`, from https://www.gutenberg.org, are
-in the public domain in the United States. As with Taskmaster, Lumen keeps only
-figures derived from word and word-pair counts in them.
+The same statistics are derived in part from Topical-Chat (Karthik Gopalakrishnan,
+Behnam Hedayatnia, Qinlang Chen, Anna Gottardi, Sanjeev Kwatra, Anu Venkatesh, Raefer
+Gabriel and Dilek Hakkani-Tür, "Topical-Chat: Towards Knowledge-Grounded Open-Domain
+Conversations", Interspeech 2019). Copyright Amazon.com, Inc. or its affiliates; the
+data is licensed under the Community Data License Agreement, Sharing, Version 1.0:
+https://cdla.dev/sharing-1-0/. Lumen holds none of the conversations, only counts of
+words and word pairs computed from them (results of computational use, which the
+agreement leaves unrestricted).
+
+---
+
+## MultiWOZ — MIT License
+
+The same statistics are derived in part from the MultiWOZ 2.2 dialogs.
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2019 Paweł Budzianowski
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
+## Common Voice sentences — CC0
+
+The same statistics are derived in part from the English sentences collected for
+Mozilla Common Voice (the Sentence Collector's submissions and sentences drawn from
+Wikipedia), which Mozilla releases into the public domain under CC0:
+https://creativecommons.org/publicdomain/zero/1.0/.
 
 ---
 

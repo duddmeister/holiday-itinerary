@@ -64,6 +64,8 @@ object EngineHolder {
                 val emoji = assets.open("emoji/keywords.txt").bufferedReader().use { SuggestionEngine.readEmojiKeywords(it) }
                 val pairs = assets.open("dict/${spelling.locale}_bigrams.txt").bufferedReader().use { WordPairs.read(it) }
                 val stored = if (readHistory) readStored(app) else UserHistory()
+                val slips = SuggestionEngine.tidy(lexicon, stored)
+                if (slips > 0) Log.i(TAG, "Forgot $slips learned words that were most likely slips")
                 Log.i(TAG, "Dictionary ready: ${lexicon.wordCount} words (${spelling.locale}) in ${System.currentTimeMillis() - started} ms")
                 main.post { publish(app, spelling, lexicon, shortcuts, predictions, emoji, pairs, stored) }
             } catch (e: Exception) {

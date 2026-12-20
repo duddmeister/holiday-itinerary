@@ -10,9 +10,10 @@ class NextWordModel(private val seeds: Map<String, List<String>>) {
 
     /**
      * Predictions after [context] (previous words, most recent last; may start
-     * with [SENTENCE_START]). Returns words with scores, best first.
+     * with [SENTENCE_START]). Returns words with scores, best first. Of the user's own
+     * pairs, only those typed [minCount] times count: once may have been a slip.
      */
-    fun predict(context: List<String>, history: UserHistory?, limit: Int): List<Pair<String, Float>> {
+    fun predict(context: List<String>, history: UserHistory?, limit: Int, minCount: Int = 1): List<Pair<String, Float>> {
         val scores = LinkedHashMap<String, Float>()
         val display = HashMap<String, String>()
 
@@ -33,7 +34,7 @@ class NextWordModel(private val seeds: Map<String, List<String>>) {
         }
         seeds[lastKey]?.forEachIndexed { i, w -> offer(w, 90f - 5f * i) }
         if (history != null && last != SENTENCE_START) {
-            for ((w, count) in history.nextWords(last, limit * 2)) offer(w, 100f + 25f * minOf(count, 8))
+            for ((w, count) in history.nextWords(last, limit * 2)) if (count >= minCount) offer(w, 100f + 25f * minOf(count, 8))
         }
         return scores.entries
             .sortedByDescending { it.value }

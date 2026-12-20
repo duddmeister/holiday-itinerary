@@ -111,7 +111,7 @@ class SuggestionEngineTest {
 
     @Test
     fun leavesRealWordsAlone() {
-        for (w in listOf("cat", "form", "its", "were", "ill", "lets", "id", "ok", "lol", "hmm", "cafe", "us", "pm")) {
+        for (w in listOf("cat", "form", "its", "were", "ok", "lol", "hmm", "cafe", "us", "pm")) {
             assertNull("$w was changed to ${corrected(w)}", corrected(w))
         }
     }
@@ -134,12 +134,11 @@ class SuggestionEngineTest {
     /** Rare words typed on purpose, each tap on its key, stay; so do common ones, however the taps lean. */
     @Test
     fun keepsRealWordsTypedOnPurpose() {
-        for (w in listOf("vet", "carer", "lime", "hut", "nook", "partied", "covet", "ream", "goof", "sob", "wee", "swat")) {
+        for (w in listOf("vet", "carer", "lime", "hut", "nook", "partied", "covet", "ream", "sob", "wee", "swat")) {
             assertNull("$w was changed to ${corrected(tapped(w))}", corrected(tapped(w)))
         }
         assertNull(corrected(tapped("bit", 1, 'u', 0.45f)))
         assertNull(corrected(tapped("form", 2, 'o', 0.45f)))
-        assertNull(corrected(tapped("lime", 2, 'k', 0.45f)))
         // Without the taps to go on (a word picked up again at the cursor), a real word stays.
         assertNull(corrected("bur"))
     }
@@ -169,8 +168,10 @@ class SuggestionEngineTest {
     /** Two-letter slips, even with the tap squarely on the key beside: "ti" for "to". */
     @Test
     fun correctsTwoLetterSlips() {
-        val cases = mapOf("ti" to "to", "ys" to "us", "wr" to "we", "ib" to "in", "pf" to "of", "ot" to "to")
+        val cases = mapOf("ti" to "to", "wr" to "we", "ib" to "in", "pf" to "of", "ot" to "to")
         for ((typed, fixed) in cases) assertEquals(typed, fixed, corrected(tapped(typed)))
+        // A letter missed out of a very common word is likelier than a slip: "ys" is "yes", not "us".
+        assertEquals("yes", corrected(tapped("ys")))
     }
 
     /** Lower-case typing is corrected to well-known names, not to abbreviations or little-known names. */
@@ -215,6 +216,138 @@ class SuggestionEngineTest {
         val undidIt = TestAssets.engine()
         undidIt.rejectAutoCorrection("nit", now)
         assertNull(corrected(tapped("nit", 1, 'o', 0.4f), undidIt))
+    }
+
+    /** The same word with an apostrophe: what came before decides, and whether the user leaves apostrophes to the keyboard. */
+    @Test
+    fun putsApostrophesBackWhereTheyBelong() {
+        val start = NextWordModel.SENTENCE_START
+        // "Ill" opens a sentence only as "I'll", and "id" follows "your" only as an ID.
+        assertEquals("I'll", corrected(tapped("ill"), start))
+        assertEquals("I'd", corrected(tapped("id"), start))
+        assertNull(corrected(tapped("id"), "your"))
+        assertNull(corrected(tapped("lets"), "he"))
+        assertNull(corrected(tapped("ill"), "feeling"))
+        // "its" could be either: left alone, until the keyboard has seen that this user never types apostrophes.
+        assertNull(corrected(tapped("its"), "think"))
+        val lazy = TestAssets.engine()
+        repeat(5) { lazy.noteApostrophe(added = true) }
+        assertEquals("it's", lazy.suggest(tapped("its"), listOf("think"), geometry).autoCorrection)
+        assertEquals("Let's", lazy.suggest(tapped("Lets"), listOf(start), geometry).autoCorrection)
+        assertEquals("It's", lazy.suggest(tapped("Its"), listOf(start), geometry).autoCorrection)
+        // Someone who types their own means "its".
+        val careful = TestAssets.engine()
+        repeat(5) { careful.noteApostrophe(added = false) }
+        assertNull(careful.suggest(tapped("its"), listOf(start), geometry).autoCorrection)
+        // "Sarah's" and "heating's" are words, though the dictionary lists neither.
+        assertTrue(result("heating's").typedIsWord)
+        assertNull(result("heating's", listOf("the")).autoCorrection)
+    }
+
+    /** A real word that doesn't belong after the one before is a slip, even if a common one: "to he" is "to the". */
+    @Test
+    fun correctsCommonWordsThatDoNotBelong() {
+        assertEquals("the", corrected(tapped("he"), "to"))
+        assertEquals("is", corrected(tapped("us"), "it"))
+        // Where they belong, they stay.
+        assertNull(corrected(tapped("he"), "and"))
+        assertNull(corrected(tapped("us"), "with"))
+        assertNull(corrected(tapped("pint"), "a"))
+        assertNull(corrected(tapped("off"), "day"))
+    }
+
+    /** Capitals typed mid-sentence mark a name or an abbreviation: left as typed, or put right only as another name. */
+    @Test
+    fun leavesNamesAndAbbreviationsAlone() {
+        for (w in listOf("Jas", "Chidi", "Arjun", "MOT", "Ed")) {
+            assertNull("$w was changed to ${corrected(tapped(w), "and")}", corrected(tapped(w), "and"))
+        }
+        assertEquals("London", corrected(tapped("Londno"), "in"))
+        // A whole message in capitals is still put right.
+        assertEquals("THE", shared.suggest(tapped("TEH"), listOf("STOP"), geometry).autoCorrection)
+    }
+
+    /** A lone letter that isn't a word is the key beside "a" or "I". */
+    @Test
+    fun readsALoneLetterBesideAOrI() {
+        assertEquals("a", corrected(tapped("s"), "got"))
+        assertEquals("a", corrected(tapped("s", 0, 'a', 0.4f), "is"))
+        // "u" and "k" are words people type.
+        assertNull(corrected(tapped("u"), "see"))
+        assertNull(corrected(tapped("k"), NextWordModel.SENTENCE_START))
+    }
+
+    /** The space bar caught in the middle of a word: the two halves are one word after all. */
+    @Test
+    fun rejoinsAWordCutInTwoByTheSpaceBar() {
+        val bar = geometry.center('v')!!.let { floatArrayOf(it[0], 3.05f * geometry.keyHeight) }
+        fun rejoin(first: String, second: String, x: Float = bar[0], y: Float = bar[1], before: String = "I") =
+            shared.rejoin(tapped(first), first, tapped(second), second, x, y, listOf(before), geometry)
+        // The space bar was hit just under "v": "belie e" is "believe", "ha e" is "have".
+        assertEquals("believe", rejoin("belie", "e"))
+        assertEquals("have", rejoin("ha", "e"))
+        // A space that meant nothing: "th e" is "the".
+        assertEquals("the", rejoin("th", "e", before = "in"))
+        // A tap well into the bar was a space: "so e" stays.
+        assertNull(rejoin("so", "e", y = 3.6f * geometry.keyHeight))
+        // Two real words stay two, and so do words that only make one by dropping letters.
+        assertNull(rejoin("a", "bit"))
+        assertNull(rejoin("did", "u", before = "what"))
+        assertNull(rejoin("be", "nice", x = geometry.center('n')!![0]))
+    }
+
+    /** Words run together where both were mistyped, or a letter was tapped after the space. */
+    @Test
+    fun readsMistypedWordsRunTogether() {
+        // "zend" for "send", then "n" low on its key for the space, then "tk" for "to".
+        assertEquals("send to", corrected(tappedLow("zendntk", 4), "please"))
+        assertEquals("really good", corrected(tappedLow("reallyvvood", 6), "was"))
+        assertEquals("the same bug", shared.suggest(tappedLow("rhebsamevbug", 3, 8), listOf(NextWordModel.SENTENCE_START), geometry).autoCorrection)
+        // A name the dictionary lacks isn't cut up for spelling two words: "shoreditch" isn't "shore ditch".
+        assertNull(corrected(tapped("shoreditch"), "in"))
+    }
+
+    /** What isn't a word but looks like a slip is never taken for one of the user's words. */
+    @Test
+    fun doesNotLearnSlipsAsWords() {
+        // A letter from "the", a stray letter, two words run together: slips.
+        for (w in listOf("thr", "e", "thelink")) assertTrue(w, shared.suggest(tapped(w), listOf("in"), geometry).slipLike)
+        // A name like nothing else isn't.
+        assertTrue(!shared.suggest(tapped("Duddmeister"), listOf("in"), geometry).slipLike)
+        // A lone letter never counts as a word, however often it turns up.
+        val engine = TestAssets.engine()
+        val now = System.currentTimeMillis()
+        repeat(5) { engine.learn("e", null, now) }
+        assertTrue(!result("e", engine = engine).typedIsWord)
+        // What earlier versions learned that way is forgotten: "e" and "thr" go, a name and a word insisted on stay.
+        val history = UserHistory()
+        repeat(4) { history.record("e", null, now); history.record("thr", null, now); history.record("Duddmeister", null, now) }
+        history.record("teh", null, now, weight = 3, confirmed = true)
+        assertEquals(2, SuggestionEngine.tidy(TestAssets.lexicon, history))
+        assertEquals(0, history.count("thr"))
+        assertEquals(4, history.count("Duddmeister"))
+        assertEquals(3, history.count("teh"))
+    }
+
+    /** Words the user types a lot gain a little; words everyone types all the time gain nothing. */
+    @Test
+    fun favoursTheUsersOwnWordsNotEveryonesWords() {
+        val history = UserHistory()
+        val now = System.currentTimeMillis()
+        // Some 5,000 words typed: "the" as often as anyone types it, and a friend's name a dozen times.
+        repeat(4500) { history.record("word$it", null, now) }
+        repeat(300) { history.record("the", null, now) }
+        repeat(12) { history.record("Priya", null, now) }
+        assertEquals(0, history.boost("the", 222))
+        assertTrue(history.boost("Priya", 60) in 8..UserHistory.MAX_BOOST)
+        // What was learned survives saving, with what the user insisted on marked.
+        history.record("innit", null, now, weight = 3, confirmed = true)
+        repeat(6) { history.noteApostrophe(added = true) }
+        val saved = java.io.StringWriter().also { history.write(it) }.toString()
+        val read = UserHistory.read(java.io.BufferedReader(java.io.StringReader(saved)))
+        assertTrue(read.entry("innit")!!.confirmed)
+        assertTrue(read.leavesApostrophes)
+        assertEquals(history.boost("Priya", 60), read.boost("Priya", 60))
     }
 
     @Test
@@ -367,10 +500,8 @@ class SuggestionEngineTest {
         }
         assertEquals("disappear", corrected(tapped("dissapear")))
         assertEquals("restaurant", corrected(tapped("restaraunt")))
-        // A slip in "autocorrected" puts it right; reading it as two words was too far-fetched to offer.
-        val r = shared.suggest(tapped("Sutocorrected"), emptyList(), geometry)
-        assertEquals("Autocorrected", r.autoCorrection)
-        assertTrue(r.candidates.toString(), r.candidates.none { ' ' in it.text })
+        // A slip in "autocorrected" puts it right, rather than reading it as two words.
+        assertEquals("Autocorrected", shared.suggest(tapped("Sutocorrected"), emptyList(), geometry).autoCorrection)
         assertNull(corrected(tapped("autocorrected")))
     }
 

@@ -25,17 +25,18 @@ words ("connections", "rigorous", "grams"). So the en_GB list adds the words the
 US list lacks, and where one of those is the British spelling of a US word, the
 American spelling makes way for it (see SPELLING_RULES and the lists after it).
 
-Frequencies: AOSP's lists come from formal writing, so they undersell everyday words
-("little", "you", "know") and oversell bookish ones ("title", "this"). Given the
-Taskmaster dialogs and Project Gutenberg books that tools/build_bigrams.py uses, a word
-moves toward where both put it when both rank it higher than the list does, or both
-lower (see adjust_to_corpora). Words only one source favours (movie tickets, "thou")
-stay put. Run tools/build_bigrams.py afterwards.
+Frequencies: AOSP's lists come from formal writing a decade old, so they undersell
+everyday words ("app", "yeah", "okay") and oversell bookish ones. Given the text that
+tools/fetch_corpora.sh downloads, counted by tools/lm_counts.py, a word moves to how
+common it is in at least two of three kinds of text (people asking for things, people
+chatting, prose), so that one kind's favourites (movie tickets) don't count; see
+adjust_to_corpora. Run tools/build_bigrams.py afterwards.
 
 Usage:  python3 tools/build_dictionary.py path/to/en_US_wordlist.combined.gz path/to/en_GB_wordlist.combined.gz \
-            [path/to/Taskmaster path/to/books]
+            [path/to/corpora]
 """
 import gzip
+import math
 import os
 import sys
 from collections import Counter
@@ -194,12 +195,6 @@ BRITISH_FIRST = [
 BRITISH_LEAD = 15
 
 
-# A word moves toward where both corpora put it by the smaller of their two shifts, at
-# most this far, once each has seen it this often.
-CORPUS_SHIFT = 30
-CORPUS_MIN_COUNT = 20
-
-
 def parse_attrs(line):
     attrs = {}
     for part in line.strip().split(","):
@@ -261,54 +256,57 @@ def read_list(path):
     return locale, words, shortcuts
 
 
-def corpus_ranks(counts, freqs):
-    """{word: the list's frequency at the rank [counts] give the word}, for words seen enough."""
-    seen = [w for w in freqs if counts.get(w, 0) >= CORPUS_MIN_COUNT]
-    ladder = sorted((freqs[w] for w in seen), reverse=True)
-    return {w: ladder[i] for i, w in enumerate(sorted(seen, key=lambda w: (-counts[w], w)))}
+# The lists' frequencies rise by about this much each time a word is twice as common: so a
+# word seen [count] times in [total] sits at about 255 + POINTS_PER_BIT * log2(count / total).
+POINTS_PER_BIT = 8.6
+# A word rises at most this far towards where everyday text puts it, and falls at most this
+# far when everyday text of every kind has less of it than the list says.
+CORPUS_RISE = 70
+CORPUS_FALL = 15
+# A word has to turn up this often in two kinds of text to rise.
+CORPUS_MIN_COUNT = 3
 
 
-def adjust_to_corpora(words, other, taskmaster, books):
-    """Moves frequencies in [words] toward where everyday dialogs and books both put them."""
-    from build_bigrams import WEIGHTS, respellings, source_counts  # it imports this module
-    capital = Counter()
-    for word, (freq, _) in words.items():
-        if not word.islower():
-            capital[word.lower()] = max(capital[word.lower()], freq)
-    # Counts can't tell "will" from "Will", so words whose capitalised form is commoner sit
-    # out, as do the chat words above, whose standing is set by hand. "I'm" and the like
-    # have their capital only for "I", so they count. Words are counted in lower case.
+def frequency_of(count, total):
+    """Where [count] uses in [total] words puts a word on the lists' scale."""
+    return 255 + POINTS_PER_BIT * math.log2((count + 0.5) / total)
+
+
+def adjust_to_corpora(words, other, counts):
+    """Moves frequencies in [words] toward how common the words are in everyday text."""
+    from build_bigrams import respellings  # it imports this module
+    vocab = {word.lower(): word.lower() for word in words}
+    respelled = respellings(vocab, {word.lower(): word.lower() for word in other})
+    seen = {}
+    totals = {}
+    for kind, tokens in counts["words"].items():
+        totals[kind] = sum(tokens.values())
+        mine = seen[kind] = Counter()
+        for token, n in tokens.items():
+            word = vocab.get(token) or respelled.get(token)
+            if word is not None:
+                mine[word] += n
+    # Counts can't tell "will" from "Will": they go to whichever the list has as commoner.
+    # "I'm" and the like have their capital only for "I".
     listed = {}
     for word, (freq, _) in words.items():
         key = word.lower()
-        if freq <= 0 or word in CHAT_WORDS or word in EXTRA_WORDS:
-            continue
-        if word.islower() and freq > capital[key]:
+        if key not in listed or freq > words[listed[key]][0]:
             listed[key] = word
-        elif word.startswith("I'") and word[2:].islower() and key not in words:
-            listed[key] = word
-    freqs = {key: words[word][0] for key, word in listed.items()}
-    vocab = {word.lower(): word.lower() for word in words}
-    counts = source_counts(taskmaster, books, vocab, respellings(vocab, {word.lower(): word.lower() for word in other}))
-    talk = Counter()
-    for source in ("tm12", "tm3"):
-        for word, c in counts[source].items():
-            talk[word] += WEIGHTS[source] * c
-    by_talk = corpus_ranks(talk, freqs)
-    by_books = corpus_ranks(counts["books"], freqs)
     moved = 0
-    for key, freq in freqs.items():
-        if key not in by_talk or key not in by_books:
+    for key, word in listed.items():
+        freq, offensive = words[word]
+        if freq <= 0 or word in CHAT_WORDS or word in EXTRA_WORDS or word in BRITISH_WORDS:
             continue
-        a, b = by_talk[key] - freq, by_books[key] - freq
-        if a > 0 and b > 0:
-            shift = min(a, b, CORPUS_SHIFT)
-        elif a < 0 and b < 0:
-            shift = max(a, b, -CORPUS_SHIFT)
+        sightings = sorted(seen[kind][key] for kind in totals)
+        low, middle, high = sorted(frequency_of(seen[kind][key], totals[kind]) for kind in totals)
+        if middle > freq + 2 and sightings[1] >= CORPUS_MIN_COUNT:
+            target = min(middle, freq + CORPUS_RISE)
+        elif high < freq - 2 * CORPUS_FALL:
+            target = freq - CORPUS_FALL
         else:
             continue
-        word = listed[key]
-        words[word] = (max(1, min(255, freq + shift)), words[word][1])
+        words[word] = (max(1, min(255, round(target))), offensive)
         moved += 1
     return moved
 
@@ -383,12 +381,14 @@ def write_british_predictions(respelled):
             out.write("\t".join(" ".join(respell(t) for t in part.split(" ")) for part in line.rstrip("\n").split("\t")) + "\n")
 
 
-def main(us_path, gb_path, taskmaster=None, books=None):
+def main(us_path, gb_path, corpora=None):
     _, us, us_shortcuts = read_list(us_path)
     _, gb, gb_shortcuts = read_list(gb_path)
-    if taskmaster:
-        moved = adjust_to_corpora(us, gb, taskmaster, books), adjust_to_corpora(gb, us, taskmaster, books)
-        print(f"Frequencies moved toward the corpora: {moved[0]} (en_US list), {moved[1]} (en_GB list)")
+    if corpora:
+        import lm_counts
+        counts = lm_counts.load(corpora)
+        moved = adjust_to_corpora(us, gb, counts), adjust_to_corpora(gb, us, counts)
+        print(f"Frequencies moved toward everyday text: {moved[0]} (en_US list), {moved[1]} (en_GB list)")
     write_dictionary("en_US", us, us_shortcuts)
     words, respelled = british(us, gb)
     for word, freq in BRITISH_WORDS.items():
@@ -399,6 +399,6 @@ def main(us_path, gb_path, taskmaster=None, books=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 5):
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     main(*sys.argv[1:])
